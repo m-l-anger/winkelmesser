@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Winkelmesser</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<style>
+  :root{
+    --bg:#0f1220; --card:#191d33; --card2:#222845;
+    --fg:#eef1ff; --muted:#9aa3c7; --accent:#4dd0e1; --good:#42d77d; --warn:#ffb74d;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; height:100%;}
+  body{
+    background:var(--bg); color:var(--fg);
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    display:flex; flex-direction:column; min-height:100%;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header{padding:14px 16px 6px; text-align:center;}
+  header h1{font-size:18px; margin:0; letter-spacing:.5px;}
+  .tabs{display:flex; gap:8px; padding:10px 14px;}
+  .tab{
+    flex:1; padding:12px; border:none; border-radius:12px; cursor:pointer;
+    background:var(--card); color:var(--muted); font-size:15px; font-weight:600;
+  }
+  .tab.active{background:var(--accent); color:#06222a;}
+  main{flex:1; padding:6px 16px 16px; display:flex; flex-direction:column;}
+  .view{display:none; flex:1; flex-direction:column; gap:14px;}
+  .view.active{display:flex;}
+  .card{background:var(--card); border-radius:18px; padding:18px;}
+  .big{font-variant-numeric:tabular-nums; font-weight:700; line-height:1;}
+  /* --- Rotation --- */
+  .gauge-wrap{display:flex; flex-direction:column; align-items:center; gap:10px;}
+  .readout{font-size:64px;}
+  .readout small{font-size:24px; color:var(--muted); font-weight:600;}
+  svg .needle{transition:transform .05s linear; transform-origin:100px 100px;}
+  .row{display:flex; gap:10px;}
+  .row .card{flex:1; text-align:center;}
+  .row .lbl{color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:1px;}
+  .row .val{font-size:22px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums;}
+  .btns{display:flex; gap:10px;}
+  button.action{
+    flex:1; padding:16px; border:none; border-radius:14px; font-size:16px; font-weight:700;
+    background:var(--card2); color:var(--fg); cursor:pointer;
+  }
+  button.action.primary{background:var(--accent); color:#06222a;}
+  button.action.held{background:var(--warn); color:#3a2600;}
+  /* --- Wasserwaage --- */
+  .level-circle{
+    position:relative; width:min(78vw,330px); height:min(78vw,330px);
+    margin:6px auto; border-radius:50%;
+    background:radial-gradient(circle at center, #20264a 0%, #161a30 72%, #11152a 100%);
+    border:2px solid #2c3464; overflow:hidden;
+  }
+  .level-circle .ring{position:absolute; border:1px solid #313a6e; border-radius:50%; top:50%; left:50%; transform:translate(-50%,-50%);}
+  .level-circle .cross{position:absolute; background:#313a6e;}
+  .level-circle .center{position:absolute; width:54px; height:54px; border:2px solid var(--good); border-radius:50%; top:50%; left:50%; transform:translate(-50%,-50%);}
+  .bubble{
+    position:absolute; width:46px; height:46px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #b9ffd2, var(--good));
+    top:50%; left:50%; transform:translate(-50%,-50%);
+    box-shadow:0 0 16px rgba(66,215,125,.6); transition:left .06s linear, top .06s linear, background .2s;
+  }
+  .bubble.warn{background:radial-gradient(circle at 35% 30%, #ffe1b0, var(--warn)); box-shadow:0 0 16px rgba(255,183,77,.6);}
+  .flatmsg{text-align:center; font-weight:700; min-height:22px; color:var(--good);}
+  /* --- Test --- */
+  .dbg-title{color:var(--accent); font-size:13px; text-transform:uppercase; letter-spacing:1px; font-weight:700; margin-bottom:8px;}
+  table.dbg{width:100%; border-collapse:collapse; font-size:14px;}
+  table.dbg td{padding:5px 2px; border-bottom:1px solid #2a3157;}
+  table.dbg td:first-child{color:var(--muted);}
+  table.dbg td:last-child{text-align:right; font-variant-numeric:tabular-nums; font-weight:700;}
+  footer{padding:10px 16px 18px; text-align:center; color:var(--muted); font-size:12px;}
+  .hint{color:var(--muted); font-size:12.5px; line-height:1.45; text-align:center;}
+  .startgate{
+    position:fixed; inset:0; background:rgba(15,18,32,.96); z-index:10;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; padding:28px; text-align:center;
+  }
+  .startgate.hide{display:none;}
+  .startgate button{padding:18px 28px; border:none; border-radius:16px; background:var(--accent); color:#06222a; font-size:18px; font-weight:800;}
+</style>
+</head>
+<body>
+
+<div class="startgate" id="gate">
+  <h1 style="margin:0;font-size:22px;">Winkelmesser</h1>
+  <p class="hint" style="max-width:340px;">Tippe auf Start, um den Sensorzugriff zu erlauben. Lege das Handy danach flach auf das Metallobjekt.</p>
+  <button id="startBtn">▶ Sensoren aktivieren</button>
+  <p class="hint" id="gateErr" style="color:var(--warn);"></p>
+</div>
+
+<header><h1>📐 Winkelmesser</h1></header>
+
+<div class="tabs">
+  <button class="tab active" data-view="rot">Drehung (Z)</button>
+  <button class="tab" data-view="level">Wasserwaage</button>
+  <button class="tab" data-view="test">Test</button>
+</div>
+
+<main>
+  <!-- ============ DREHUNG ============ -->
+  <section class="view active" id="view-rot">
+    <div class="card gauge-wrap">
+      <svg width="200" height="200" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="92" fill="none" stroke="#2c3464" stroke-width="2"/>
+        <g id="ticks"></g>
+        <g class="needle" id="needle">
+          <line x1="100" y1="100" x2="100" y2="18" stroke="#4dd0e1" stroke-width="4" stroke-linecap="round"/>
+          <line x1="100" y1="100" x2="100" y2="150" stroke="#5a6499" stroke-width="3" stroke-linecap="round"/>
+        </g>
+        <circle cx="100" cy="100" r="7" fill="#eef1ff"/>
+      </svg>
+      <div class="readout big"><span id="rotVal">0.0</span><small>°</small></div>
+    </div>
+
+    <div class="row">
+      <div class="card"><div class="lbl">Min</div><div class="val" id="rotMin">0.0°</div></div>
+      <div class="card"><div class="lbl">Max</div><div class="val" id="rotMax">0.0°</div></div>
+    </div>
+
+    <div class="btns">
+      <button class="action primary" id="rotZero">⊘ Nullen</button>
+      <button class="action" id="rotHold">⏸ Halten</button>
+    </div>
+    <p class="hint">Drehung wird <b>relativ</b> gemessen (Gyroskop + Beschleunigung, ohne Kompass → metallsicher).
+    Lege das Handy flach auf, drücke <b>Nullen</b>, drehe das Objekt, lies den Winkel ab. Bei langen Messungen kleichte Drift möglich.</p>
+  </section>
+
+  <!-- ============ WASSERWAAGE ============ -->
+  <section class="view" id="view-level">
+    <div class="card">
+      <div class="level-circle" id="lvlCircle">
+        <div class="ring" style="width:33%;height:33%"></div>
+        <div class="ring" style="width:66%;height:66%"></div>
+        <div class="cross" style="left:0;right:0;top:50%;height:1px;transform:translateY(-.5px)"></div>
+        <div class="cross" style="top:0;bottom:0;left:50%;width:1px;transform:translateX(-.5px)"></div>
+        <div class="center"></div>
+        <div class="bubble" id="bubble"></div>
+      </div>
+      <div class="flatmsg" id="flatMsg">&nbsp;</div>
+    </div>
+    <div class="row">
+      <div class="card"><div class="lbl">Längs (Pitch)</div><div class="val" id="pitchVal">0.0°</div></div>
+      <div class="card"><div class="lbl">Quer (Roll)</div><div class="val" id="rollVal">0.0°</div></div>
+    </div>
+    <p class="hint">Neigung aus dem Beschleunigungssensor (von Metall <b>nicht</b> beeinflusst). Grün = waagerecht (&lt; 0,3°).</p>
+  </section>
+
+  <!-- ============ TEST / ROHWERTE ============ -->
+  <section class="view" id="view-test">
+    <div class="card">
+      <div class="dbg-title">Aktive Sensoren</div>
+      <table class="dbg"><tbody id="dbgInfo"></tbody></table>
+    </div>
+    <div class="card">
+      <div class="dbg-title">Live-Rohwerte</div>
+      <table class="dbg"><tbody id="dbgLive"></tbody></table>
+    </div>
+    <div class="btns">
+      <button class="action" id="dbgFreeze">⏸ Werte einfrieren</button>
+      <button class="action" id="dbgCopy">⧉ Kopieren</button>
+    </div>
+    <p class="hint">Lege das Handy ruhig flach hin: Gyro x/y/z sollten ≈0 sein, Beschleunigung z ≈ +9,8.
+    Drehe um 90°: „Gier (roh)" bzw. „Drehung Z" sollte sich um ~90 ändern. Schick mir die Werte, wenn etwas spiegelverkehrt läuft.</p>
+  </section>
+</main>
+
+<footer id="status">Bereit.</footer>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+
+/* ---------- Tabs ---------- */
+document.querySelectorAll('.tab').forEach(t=>{
+  t.addEventListener('click', ()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active');
+    $('#view-'+t.dataset.view).classList.add('active');
+  });
+});
+
+function status(msg){ $('#status').textContent = msg; }
+
+/* ---------- Test/Debug: zentrale Rohwerte ---------- */
+const dbg = {
+  rotSource: '–', accelSource: '–',
+  gx:0, gy:0, gz:0,            // Gyroskop (rad/s)
+  ax:0, ay:0, az:0,            // Beschleunigung (m/s²)
+  qx:0, qy:0, qz:0, qw:1,      // Quaternion
+  yawRaw:0, pitch:0, roll:0    // berechnet (°)
+};
+
+/* ---------- Skala-Striche zeichnen ---------- */
+(function(){
+  let g = $('#ticks'), html='';
+  for(let a=0; a<360; a+=30){
+    const rad=(a-90)*Math.PI/180;
+    const r1=92, r2=a%90===0?78:84;
+    const x1=100+r1*Math.cos(rad), y1=100+r1*Math.sin(rad);
+    const x2=100+r2*Math.cos(rad), y2=100+r2*Math.sin(rad);
+    html+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#3a4480" stroke-width="2"/>`;
+  }
+  g.innerHTML = html;
+})();
+
+/* ====================================================
+   DREHUNG um Z – Sensor-Fusion ohne Magnetometer
+   ==================================================== */
+let accumYaw = 0;      // fortlaufender, "entwickelter" Gierwinkel in Grad
+let prevYaw = null;    // letzter Rohwert (zum Entwickeln/Unwrap)
+let zeroYaw = 0;       // Nullpunkt-Offset
+let holding = false;
+let rotMin = 0, rotMax = 0;
+let rotSensorActive = false;
+
+function quatToYawDeg(x,y,z,w){
+  // Gierwinkel (Drehung um Z) aus Quaternion
+  return Math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z)) * 180/Math.PI;
+}
+
+function renderRotation(){
+  const shown = accumYaw - zeroYaw;
+  $('#rotVal').textContent = shown.toFixed(1);
+  // Nadel: auf 0..360 normalisieren
+  let n = ((shown % 360) + 360) % 360;
+  $('#needle').style.transform = `rotate(${n}deg)`;
+  if(shown < rotMin) rotMin = shown;
+  if(shown > rotMax) rotMax = shown;
+  $('#rotMin').textContent = rotMin.toFixed(1)+'°';
+  $('#rotMax').textContent = rotMax.toFixed(1)+'°';
+}
+
+function feedYaw(deg){
+  dbg.yawRaw = deg;
+  if(prevYaw !== null){
+    let d = deg - prevYaw;
+    if(d > 180) d -= 360; else if(d < -180) d += 360;
+    accumYaw += d;
+  }
+  prevYaw = deg;
+  if(!holding) renderRotation();
+}
+
+function startRotation(){
+  // 1. Wahl: RelativeOrientationSensor (Gyro + Beschleunigung, KEIN Kompass)
+  if('RelativeOrientationSensor' in window){
+    try{
+      const s = new RelativeOrientationSensor({frequency:60, referenceFrame:'device'});
+      s.addEventListener('reading', ()=>{
+        const q = s.quaternion;
+        dbg.qx=q[0]; dbg.qy=q[1]; dbg.qz=q[2]; dbg.qw=q[3];
+        feedYaw(quatToYawDeg(q[0],q[1],q[2],q[3]));
+      });
+      s.addEventListener('error', e=> startGyroFallback(e));
+      s.start();
+      rotSensorActive = true;
+      dbg.rotSource = 'RelativeOrientationSensor (Gyro+Beschl.)';
+      startDebugGyro();   // nur, um Gyro-Rohwerte in der Testansicht zu zeigen
+      status('Drehsensor aktiv: Gyro + Beschleunigung (metallsicher).');
+      return;
+    }catch(e){ /* weiter zum Fallback */ }
+  }
+  startGyroFallback();
+}
+
+function startDebugGyro(){
+  if(!('Gyroscope' in window)) return;
+  try{
+    const g = new Gyroscope({frequency:30});
+    g.addEventListener('reading', ()=>{ dbg.gx=g.x; dbg.gy=g.y; dbg.gz=g.z; });
+    g.addEventListener('error', ()=>{});
+    g.start();
+  }catch(e){ /* egal – nur für die Anzeige */ }
+}
+
+function startGyroFallback(){
+  if(!('Gyroscope' in window)){
+    status('⚠ Kein Gyroskop verfügbar – Drehmessung nicht möglich.');
+    return;
+  }
+  try{
+    const g = new Gyroscope({frequency:60});
+    let lastT = null;
+    g.addEventListener('reading', ()=>{
+      dbg.gx=g.x; dbg.gy=g.y; dbg.gz=g.z;
+      const now = performance.now();
+      if(lastT !== null){
+        const dt = (now-lastT)/1000;
+        accumYaw += (g.z*180/Math.PI) * dt;   // g.z = Drehrate um Z (rad/s)
+        if(!holding) renderRotation();
+      }
+      lastT = now;
+    });
+    g.addEventListener('error', e=> status('Gyro-Fehler: '+(e.error?.name||e)));
+    g.start();
+    rotSensorActive = true;
+    dbg.rotSource = 'Gyroscope (nur Z, Fallback)';
+    status('Drehsensor aktiv: nur Gyroskop (Fallback).');
+  }catch(e){
+    status('⚠ Gyroskop-Zugriff fehlgeschlagen: '+(e.name||e));
+  }
+}
+
+$('#rotZero').addEventListener('click', ()=>{
+  zeroYaw = accumYaw; rotMin = 0; rotMax = 0; renderRotation();
+  status('Nullpunkt gesetzt.');
+});
+$('#rotHold').addEventListener('click', e=>{
+  holding = !holding;
+  e.target.classList.toggle('held', holding);
+  e.target.textContent = holding ? '▶ Weiter' : '⏸ Halten';
+});
+
+/* ====================================================
+   WASSERWAAGE – Neigung aus Beschleunigungssensor
+   ==================================================== */
+let fx=0, fy=0, fz=0, lvlInit=false;
+function handleAccel(x,y,z){
+  dbg.ax=x; dbg.ay=y; dbg.az=z;
+  const a = 0.18;                       // einfacher Tiefpass (Glättung)
+  if(!lvlInit){ fx=x; fy=y; fz=z; lvlInit=true; }
+  else { fx+=a*(x-fx); fy+=a*(y-fy); fz+=a*(z-fz); }
+  const pitch = Math.atan2(-fx, Math.hypot(fy,fz)) * 180/Math.PI;
+  const roll  = Math.atan2(fy, fz) * 180/Math.PI;
+  dbg.pitch=pitch; dbg.roll=roll;
+  renderLevel(pitch, roll);
+}
+function renderLevel(pitch, roll){
+  $('#pitchVal').textContent = pitch.toFixed(1)+'°';
+  $('#rollVal').textContent  = roll.toFixed(1)+'°';
+  // Blase positionieren: ±15° = Rand
+  const max=15, R=42;  // % Auslenkung
+  const px = Math.max(-1,Math.min(1, roll/max))  * R;
+  const py = Math.max(-1,Math.min(1, pitch/max)) * R;
+  const b = $('#bubble');
+  b.style.left = `calc(50% + ${px}%)`;
+  b.style.top  = `calc(50% + ${py}%)`;
+  const flat = Math.abs(pitch)<0.3 && Math.abs(roll)<0.3;
+  b.classList.toggle('warn', !flat);
+  $('#flatMsg').textContent = flat ? '✓ Waagerecht' : '';
+}
+
+function startLevel(){
+  if('Accelerometer' in window){
+    try{
+      const s = new Accelerometer({frequency:50});
+      s.addEventListener('reading', ()=> handleAccel(s.x, s.y, s.z));
+      s.addEventListener('error', e=> startMotionFallback());
+      s.start();
+      dbg.accelSource = 'Accelerometer';
+      return;
+    }catch(e){ /* Fallback */ }
+  }
+  startMotionFallback();
+}
+function startMotionFallback(){
+  if('DeviceMotionEvent' in window){
+    window.addEventListener('devicemotion', ev=>{
+      const g = ev.accelerationIncludingGravity;
+      if(g && g.x!==null) handleAccel(g.x, g.y, g.z);
+    });
+    dbg.accelSource = 'DeviceMotion (Fallback)';
+    status('Wasserwaage: DeviceMotion-Fallback aktiv.');
+  }else{
+    status('⚠ Kein Beschleunigungssensor verfügbar.');
+  }
+}
+
+/* ====================================================
+   START-GATE: Sensorrechte per Nutzer-Tippen anfordern
+   ==================================================== */
+async function requestLegacyPermission(){
+  // iOS verlangt explizite Freigabe; auf Android meist nicht nötig.
+  try{
+    if(typeof DeviceMotionEvent!=='undefined' && typeof DeviceMotionEvent.requestPermission==='function'){
+      await DeviceMotionEvent.requestPermission();
+    }
+    if(typeof DeviceOrientationEvent!=='undefined' && typeof DeviceOrientationEvent.requestPermission==='function'){
+      await DeviceOrientationEvent.requestPermission();
+    }
+  }catch(e){ /* ignorieren */ }
+}
+
+$('#startBtn').addEventListener('click', async ()=>{
+  $('#gateErr').textContent = '';
+  if(!window.isSecureContext){
+    $('#gateErr').textContent = 'Achtung: keine sichere Verbindung (HTTPS). Sensoren brauchen HTTPS – bitte über die github.io-Adresse öffnen.';
+  }
+  await requestLegacyPermission();
+  startRotation();
+  startLevel();
+  $('#gate').classList.add('hide');
+});
+
+/* ====================================================
+   TEST-ANSICHT: Rohwerte live anzeigen
+   ==================================================== */
+let dbgFrozen = false;
+const f2 = v => v.toFixed(2);
+
+function buildDbgInfo(){
+  const rows = [
+    ['Drehsensor', dbg.rotSource],
+    ['Wasserwaage', dbg.accelSource],
+    ['Sicherer Kontext (HTTPS)', window.isSecureContext ? 'ja' : 'NEIN'],
+    ['Generic Sensor API', ('Accelerometer' in window) ? 'verfügbar' : 'fehlt'],
+  ];
+  $('#dbgInfo').innerHTML = rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+}
+
+function dbgText(){
+  return [
+    `Gyro x/y/z (rad/s): ${f2(dbg.gx)} / ${f2(dbg.gy)} / ${f2(dbg.gz)}`,
+    `Beschl. x/y/z (m/s²): ${f2(dbg.ax)} / ${f2(dbg.ay)} / ${f2(dbg.az)}`,
+    `Quaternion x/y/z/w: ${f2(dbg.qx)} / ${f2(dbg.qy)} / ${f2(dbg.qz)} / ${f2(dbg.qw)}`,
+    `Gier roh (°): ${f2(dbg.yawRaw)}`,
+    `Drehung Z entwickelt (°): ${f2(accumYaw - zeroYaw)}`,
+    `Pitch / Roll (°): ${f2(dbg.pitch)} / ${f2(dbg.roll)}`,
+    `Drehsensor: ${dbg.rotSource}`,
+    `Wasserwaage: ${dbg.accelSource}`,
+  ].join('\n');
+}
+
+function renderDbgLive(){
+  const rows = [
+    ['Gyro x (rad/s)', f2(dbg.gx)], ['Gyro y', f2(dbg.gy)], ['Gyro z', f2(dbg.gz)],
+    ['Beschl. x (m/s²)', f2(dbg.ax)], ['Beschl. y', f2(dbg.ay)], ['Beschl. z', f2(dbg.az)],
+    ['Quat x', f2(dbg.qx)], ['Quat y', f2(dbg.qy)], ['Quat z', f2(dbg.qz)], ['Quat w', f2(dbg.qw)],
+    ['Gier roh (°)', f2(dbg.yawRaw)],
+    ['Drehung Z (°)', f2(accumYaw - zeroYaw)],
+    ['Pitch (°)', f2(dbg.pitch)], ['Roll (°)', f2(dbg.roll)],
+  ];
+  $('#dbgLive').innerHTML = rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+}
+
+function dbgLoop(){
+  if($('#view-test').classList.contains('active')){
+    buildDbgInfo();
+    if(!dbgFrozen) renderDbgLive();
+  }
+  requestAnimationFrame(dbgLoop);
+}
+requestAnimationFrame(dbgLoop);
+
+$('#dbgFreeze').addEventListener('click', e=>{
+  dbgFrozen = !dbgFrozen;
+  e.target.classList.toggle('held', dbgFrozen);
+  e.target.textContent = dbgFrozen ? '▶ Weiter messen' : '⏸ Werte einfrieren';
+});
+$('#dbgCopy').addEventListener('click', async ()=>{
+  try{ await navigator.clipboard.writeText(dbgText()); status('Werte in Zwischenablage kopiert.'); }
+  catch(e){ status('Kopieren nicht möglich – bitte manuell ablesen.'); }
+});
+
+/* ---------- Service Worker (Offline-Nutzung) ---------- */
+if('serviceWorker' in navigator){
+  window.addEventListener('load', ()=> navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+</script>
+</body>
+</html>
